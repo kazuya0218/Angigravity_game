@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Neon Breakout Prime - Cyberpunk styled high-octane brick breaker web game with sound & particle effects.">
+    <title>Neon Breakout Prime | ネオン・ブロック崩し</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="game-container">
+        <!-- Header HUD -->
+        <header class="header-hud">
+            <div class="title-group">
+                <h1 class="game-title">NEON BREAKOUT</h1>
+            </div>
+            <div class="hud-stats">
+                <div class="stat-box">
+                    <span class="stat-label">SCORE</span>
+                    <span id="scoreVal" class="stat-value score">0</span>
+                </div>
+                <div class="stat-box">
+                    <span class="stat-label">HIGH SCORE</span>
+                    <span id="highScoreVal" class="stat-value">0</span>
+                </div>
+                <div class="stat-box">
+                    <span class="stat-label">LEVEL</span>
+                    <span id="levelVal" class="stat-value level">1</span>
+                </div>
+                <div class="stat-box">
+                    <span class="stat-label">LIVES</span>
+                    <span id="livesVal" class="stat-value lives">♥♥3</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Canvas Game Wrapper -->
+        <main class="canvas-wrapper">
+            <canvas id="gameCanvas" width="800" height="520"></canvas>
+            
+            <div id="powerupBar" class="powerup-bar"></div>
+
+            <!-- Start Modal Screen -->
+            <div id="startScreen" class="modal-overlay">
+                <h2 class="modal-title">NEON BREAKOUT<br><span style="font-size: 1.4rem; color: #00f3ff;">PRIME</span></h2>
+                <p class="modal-subtitle">ネオンの光と爽快サウンドにあふれるブロック崩し。<br>パワーアップを獲得しハイスコアを目指せ！</p>
+                <button id="startBtn" class="btn-neon">GAME START</button>
+            </div>
+
+            <!-- Pause Modal Screen -->
+            <div id="pauseScreen" class="modal-overlay hidden">
+                <h2 class="modal-title">PAUSED</h2>
+                <p class="modal-subtitle">一時停止中</p>
+                <button id="resumeBtn" class="btn-neon">RESUME</button>
+            </div>
+
+            <!-- Game Over Screen -->
+            <div id="gameOverScreen" class="modal-overlay hidden">
+                <h2 class="modal-title" style="background: linear-gradient(135deg, #ff007f, #ff0040); -webkit-background-clip: text;">GAME OVER</h2>
+                <div class="stats-summary">
+                    <div class="stat-box">
+                        <span class="stat-label">FINAL SCORE</span>
+                        <span id="finalScoreVal" class="stat-value score">0</span>
+                    </div>
+                    <div class="stat-box">
+                        <span class="stat-label">LEVEL REACHED</span>
+                        <span id="finalLevelVal" class="stat-value level">1</span>
+                    </div>
+                </div>
+                <button id="restartBtn" class="btn-neon">TRY AGAIN</button>
+            </div>
+
+            <!-- Level Clear Screen -->
+            <div id="levelClearScreen" class="modal-overlay hidden">
+                <h2 class="modal-title" style="background: linear-gradient(135deg, #00ff66, #00f3ff); -webkit-background-clip: text;">STAGE CLEAR!</h2>
+                <p class="modal-subtitle">素晴らしいプレイ！次のステージに挑戦しましょう。</p>
+                <button id="nextLevelBtn" class="btn-neon">NEXT LEVEL</button>
+            </div>
+        </main>
+
+        <!-- Controls Guide Footer -->
+        <footer class="controls-guide">
+            <div><span class="key-badge">◄ / ►</span> または <span class="key-badge">A / D</span> または <span class="key-badge">マウス</span> : 移動</div>
+            <div><span class="key-badge">SPACE</span> : 発砲 (レーザー装着時) / スタート</div>
+            <div><span class="key-badge">P</span> : 一時停止</div>
+        </footer>
+    </div>
+
+    <!-- Game Scripts -->
+    <script src="sound.js"></script>
+    <script src="particles.js"></script>
+    <script src="game.js"></script>
+</body>
+</html>

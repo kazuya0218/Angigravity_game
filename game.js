@@ -1,5 +1,5 @@
 /**
- * GameEngine - Neon Breakout Prime Engine
+ * GameEngine - Pop Breakout Engine
  */
 class NeonBreakout {
     constructor() {
@@ -26,6 +26,7 @@ class NeonBreakout {
         this.resumeBtn = document.getElementById('resumeBtn');
         this.restartBtn = document.getElementById('restartBtn');
         this.nextLevelBtn = document.getElementById('nextLevelBtn');
+        this.soundToggleBtn = document.getElementById('soundToggleBtn');
 
         // State Variables
         this.state = 'START'; // 'START', 'PLAYING', 'PAUSED', 'GAMEOVER', 'LEVELCLEAR'
@@ -41,11 +42,10 @@ class NeonBreakout {
             x: (this.width - 110) / 2,
             y: this.height - 30,
             width: this.defaultPaddleWidth,
-            height: 14,
+            height: 16,
             speed: 9,
-            dx: 0,
             hasLaser: false,
-            color: '#00f3ff'
+            color: '#38bdf8'
         };
 
         // Entities
@@ -62,12 +62,15 @@ class NeonBreakout {
             fireball: 0
         };
 
+        // Screen Shake State
+        this.shakeTime = 0;
+        this.shakeIntensity = 0;
+
         // Inputs
         this.keys = { left: false, right: false, space: false };
         this.mousePos = null;
 
         // Brick Constants
-        this.brickRows = 5;
         this.brickCols = 9;
         this.brickPadding = 8;
         this.brickOffsetTop = 50;
@@ -77,24 +80,59 @@ class NeonBreakout {
 
         this.highScoreValEl.textContent = this.highScore;
 
+        const savedSound = localStorage.getItem('neon_breakout_sound');
+        if (savedSound !== null) {
+            window.soundEngine.enabled = savedSound === 'true';
+        }
+        this.updateSoundButton();
+
         this.bindEvents();
         this.gameLoop = this.gameLoop.bind(this);
         requestAnimationFrame(this.gameLoop);
     }
 
+    getScaledCanvasX(clientX) {
+        const rect = this.canvas.getBoundingClientRect();
+        if (rect.width <= 0) return this.paddle.x + this.paddle.width / 2;
+        return (clientX - rect.left) * (this.width / rect.width);
+    }
+
     bindEvents() {
         // Keyboard controls
         window.addEventListener('keydown', (e) => {
-            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') this.keys.left = true;
-            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') this.keys.right = true;
-            if (e.key === ' ') {
-                this.keys.space = true;
-                if (this.state === 'PLAYING' && this.paddle.hasLaser) {
-                    this.shootLaser();
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+                this.keys.left = true;
+                this.mousePos = null;
+            }
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+                this.keys.right = true;
+                this.mousePos = null;
+            }
+            if (e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault();
+                if (e.key === ' ') this.keys.space = true;
+
+                if (e.repeat) return;
+
+                if (this.state === 'START' || this.state === 'GAMEOVER') {
+                    this.startGame();
+                } else if (this.state === 'LEVELCLEAR') {
+                    this.nextLevel();
+                } else if (this.state === 'PAUSED') {
+                    this.togglePause();
+                } else if (this.state === 'PLAYING' && e.key === ' ') {
+                    if (this.hasWaitingBalls()) {
+                        this.launchWaitingBalls();
+                    } else if (this.paddle.hasLaser) {
+                        this.shootLaser();
+                    }
                 }
             }
-            if (e.key === 'p' || e.key === 'P') {
+            if (!e.repeat && (e.key === 'p' || e.key === 'P' || e.key === 'Escape')) {
                 this.togglePause();
+            }
+            if (!e.repeat && (e.key === 'm' || e.key === 'M')) {
+                this.toggleSound();
             }
         });
 
@@ -106,12 +144,14 @@ class NeonBreakout {
 
         // Mouse controls
         this.canvas.addEventListener('mousemove', (e) => {
-            const rect = this.canvas.getBoundingClientRect();
-            this.mousePos = e.clientX - rect.left;
+            this.mousePos = this.getScaledCanvasX(e.clientX);
         });
 
         this.canvas.addEventListener('click', () => {
-            if (this.state === 'PLAYING' && this.paddle.hasLaser) {
+            if (this.state !== 'PLAYING') return;
+            if (this.hasWaitingBalls()) {
+                this.launchWaitingBalls();
+            } else if (this.paddle.hasLaser) {
                 this.shootLaser();
             }
         });
@@ -119,16 +159,56 @@ class NeonBreakout {
         // Touch controls
         this.canvas.addEventListener('touchmove', (e) => {
             if (e.touches.length > 0) {
-                const rect = this.canvas.getBoundingClientRect();
-                this.mousePos = e.touches[0].clientX - rect.left;
+                this.mousePos = this.getScaledCanvasX(e.touches[0].clientX);
             }
         }, { passive: true });
 
-        // Buttons
-        this.startBtn.addEventListener('click', () => this.startGame());
-        this.resumeBtn.addEventListener('click', () => this.togglePause());
-        this.restartBtn.addEventListener('click', () => this.startGame());
-        this.nextLevelBtn.addEventListener('click', () => this.nextLevel());
+        // Auto-pause when tab/window loses focus
+        const handleInactive = () => {
+            this.keys.left = false;
+            this.keys.right = false;
+            this.keys.space = false;
+            if (this.state === 'PLAYING') {
+                this.setState('PAUSED');
+            }
+        };
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) handleInactive();
+        });
+        window.addEventListener('blur', handleInactive);
+
+        // Buttons (blur after click so Space/Enter does not re-trigger them)
+        this.startBtn.addEventListener('click', () => { this.startBtn.blur(); this.startGame(); });
+        this.resumeBtn.addEventListener('click', () => { this.resumeBtn.blur(); this.togglePause(); });
+        this.restartBtn.addEventListener('click', () => { this.restartBtn.blur(); this.startGame(); });
+        this.nextLevelBtn.addEventListener('click', () => { this.nextLevelBtn.blur(); this.nextLevel(); });
+        if (this.soundToggleBtn) {
+            this.soundToggleBtn.addEventListener('click', () => {
+                this.soundToggleBtn.blur();
+                this.toggleSound();
+            });
+        }
+    }
+
+    toggleSound() {
+        window.soundEngine.enabled = !window.soundEngine.enabled;
+        if (window.soundEngine.enabled) {
+            window.soundEngine.init();
+        }
+        localStorage.setItem('neon_breakout_sound', String(window.soundEngine.enabled));
+        this.updateSoundButton();
+    }
+
+    updateSoundButton() {
+        if (!this.soundToggleBtn) return;
+        const enabled = window.soundEngine.enabled;
+        this.soundToggleBtn.textContent = enabled ? '🔊 ON' : '🔇 OFF';
+        this.soundToggleBtn.classList.toggle('muted', !enabled);
+    }
+
+    triggerShake(intensity, duration) {
+        this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+        this.shakeTime = Math.max(this.shakeTime, duration);
     }
 
     startGame() {
@@ -153,6 +233,8 @@ class NeonBreakout {
         this.paddle.x = (this.width - this.paddle.width) / 2;
         this.paddle.hasLaser = false;
         this.activeBuffs = { expand: 0, laser: 0, slow: 0, fireball: 0 };
+        this.shakeTime = 0;
+        this.shakeIntensity = 0;
         this.powerups = [];
         this.lasers = [];
         this.combo = 0;
@@ -164,16 +246,40 @@ class NeonBreakout {
     }
 
     resetBall() {
+        const isFire = this.activeBuffs.fireball > 0;
         this.balls = [{
             x: this.paddle.x + this.paddle.width / 2,
-            y: this.paddle.y - 12,
-            dx: (Math.random() > 0.5 ? 1 : -1) * (4 + Math.min(this.level * 0.5, 3)),
-            dy: -(4 + Math.min(this.level * 0.5, 3)),
+            y: this.paddle.y - 10,
+            dx: 0,
+            dy: 0,
             radius: 8,
-            isFireball: false,
-            color: '#00f3ff',
-            trail: []
+            isFireball: isFire,
+            color: isFire ? '#ff6d00' : '#ff4d6d',
+            trail: [],
+            waitingForLaunch: true
         }];
+    }
+
+    hasWaitingBalls() {
+        return this.balls.some(b => b.waitingForLaunch);
+    }
+
+    launchWaitingBalls() {
+        const baseSpeed = 4 + Math.min(this.level * 0.5, 3);
+        const speedFactor = this.activeBuffs.slow > 0 ? 0.7 : 1;
+        const launchSpeed = baseSpeed * speedFactor;
+
+        this.balls.forEach(ball => {
+            if (!ball.waitingForLaunch) return;
+            ball.waitingForLaunch = false;
+            let dirX = Math.random() > 0.5 ? 1 : -1;
+            if (this.keys.left && !this.keys.right) dirX = -1;
+            else if (this.keys.right && !this.keys.left) dirX = 1;
+
+            ball.dx = dirX * launchSpeed;
+            ball.dy = -launchSpeed;
+        });
+        window.soundEngine.playPaddleHit();
     }
 
     setState(newState) {
@@ -208,7 +314,7 @@ class NeonBreakout {
     createBricks() {
         this.bricks = [];
         const rows = Math.min(4 + Math.floor(this.level / 2), 8);
-        const palette = ['#ff007f', '#00f3ff', '#ffb700', '#9d00ff', '#00ff66'];
+        const palette = ['#ff5c8a', '#ff9f1c', '#ffd166', '#06d6a0', '#38bdf8', '#9b5de5'];
 
         for (let r = 0; r < rows; r++) {
             for (let c = 0; c < this.brickCols; c++) {
@@ -253,20 +359,33 @@ class NeonBreakout {
         const types = ['MULTIBALL', 'EXPAND', 'LASER', 'SLOW', 'FIREBALL', 'HEART'];
         const type = types[Math.floor(Math.random() * types.length)];
         const colors = {
-            MULTIBALL: '#00f3ff',
-            EXPAND: '#00ff66',
-            LASER: '#ff007f',
-            SLOW: '#ffb700',
-            FIREBALL: '#ff3300',
-            HEART: '#ff0055'
+            MULTIBALL: '#0284c7',
+            EXPAND: '#059669',
+            LASER: '#e11d48',
+            SLOW: '#d97706',
+            FIREBALL: '#ea580c',
+            HEART: '#ff4d6d'
+        };
+        const labels = {
+            MULTIBALL: 'MULTI',
+            EXPAND: 'WIDE',
+            LASER: 'LASER',
+            SLOW: 'SLOW',
+            FIREBALL: 'FIRE',
+            HEART: '♥ +1'
         };
 
+        const capsuleWidth = 60;
+        const capsuleHeight = 24;
+        const clampedX = Math.max(capsuleWidth / 2 + 6, Math.min(this.width - capsuleWidth / 2 - 6, x));
+
         this.powerups.push({
-            x: x,
+            x: clampedX,
             y: y,
-            width: 24,
-            height: 24,
+            width: capsuleWidth,
+            height: capsuleHeight,
             type: type,
+            label: labels[type],
             color: colors[type],
             dy: 2.2
         });
@@ -288,37 +407,37 @@ class NeonBreakout {
                     dy: -Math.cos(angle) * speed,
                     radius: 8,
                     isFireball: this.activeBuffs.fireball > 0,
-                    color: this.activeBuffs.fireball > 0 ? '#ff3300' : '#00f3ff',
+                    color: this.activeBuffs.fireball > 0 ? '#ff6d00' : '#ff4d6d',
                     trail: []
                 });
             }
-            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'MULTI BALL!', '#00f3ff', 20);
+            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'MULTI BALL!', '#0284c7', 20);
         } else if (type === 'EXPAND') {
             this.paddle.width = 170;
             this.activeBuffs.expand = duration;
-            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'PADDLE EXPAND!', '#00ff66', 20);
+            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'WIDE PADDLE!', '#059669', 20);
         } else if (type === 'LASER') {
             this.paddle.hasLaser = true;
             this.activeBuffs.laser = duration;
-            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'LASER CANNON!', '#ff007f', 20);
+            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'LASER CANNON!', '#e11d48', 20);
         } else if (type === 'SLOW') {
             this.activeBuffs.slow = duration;
             this.balls.forEach(b => {
                 b.dx *= 0.7;
                 b.dy *= 0.7;
             });
-            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'TIME SLOW!', '#ffb700', 20);
+            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'SLOW MOTION!', '#d97706', 20);
         } else if (type === 'FIREBALL') {
             this.activeBuffs.fireball = duration;
             this.balls.forEach(b => {
                 b.isFireball = true;
-                b.color = '#ff3300';
+                b.color = '#ff6d00';
             });
-            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'FIREBALL!', '#ff3300', 20);
+            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, 'FIREBALL!', '#ea580c', 20);
         } else if (type === 'HEART') {
             this.lives++;
             this.updateHUD();
-            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, '+1 LIFE!', '#ff0055', 20);
+            window.particleManager.addFloatingText(this.paddle.x + this.paddle.width / 2, this.paddle.y - 20, '+1 LIFE ♥', '#ff4d6d', 20);
         }
 
         this.updatePowerupBadges();
@@ -354,7 +473,7 @@ class NeonBreakout {
                     if (key === 'expand') this.paddle.width = this.defaultPaddleWidth;
                     if (key === 'laser') this.paddle.hasLaser = false;
                     if (key === 'fireball') {
-                        this.balls.forEach(b => { b.isFireball = false; b.color = '#00f3ff'; });
+                        this.balls.forEach(b => { b.isFireball = false; b.color = '#ff4d6d'; });
                     }
                     this.updatePowerupBadges();
                 }
@@ -391,26 +510,42 @@ class NeonBreakout {
             if (l.y < 0) this.lasers.splice(i, 1);
         }
 
+        // Screen Shake Decay
+        if (this.shakeTime > 0) {
+            this.shakeTime--;
+            if (this.shakeTime === 0) this.shakeIntensity = 0;
+        }
+
         // Powerups Falling
         for (let i = this.powerups.length - 1; i >= 0; i--) {
             const p = this.powerups[i];
             p.y += p.dy;
 
-            // Check paddle catch
-            if (p.y + p.height >= this.paddle.y &&
-                p.x + p.width >= this.paddle.x &&
-                p.x <= this.paddle.x + this.paddle.width) {
+            // Check paddle catch (centered capsule coordinates)
+            const halfW = p.width / 2;
+            const halfH = p.height / 2;
+            if (p.y + halfH >= this.paddle.y &&
+                p.y - halfH <= this.paddle.y + this.paddle.height &&
+                p.x + halfW >= this.paddle.x &&
+                p.x - halfW <= this.paddle.x + this.paddle.width) {
                 this.applyPowerup(p.type);
                 this.powerups.splice(i, 1);
                 continue;
             }
 
-            if (p.y > this.height) this.powerups.splice(i, 1);
+            if (p.y - halfH > this.height) this.powerups.splice(i, 1);
         }
 
         // Balls Movement & Collision
         for (let i = this.balls.length - 1; i >= 0; i--) {
             const ball = this.balls[i];
+
+            if (ball.waitingForLaunch) {
+                ball.x = this.paddle.x + this.paddle.width / 2;
+                ball.y = this.paddle.y - ball.radius - 2;
+                ball.trail = [];
+                continue;
+            }
 
             // Trail
             ball.trail.push({ x: ball.x, y: ball.y });
@@ -453,7 +588,7 @@ class NeonBreakout {
                 ball.y = this.paddle.y - ball.radius;
 
                 window.soundEngine.playPaddleHit();
-                window.particleManager.createSparks(ball.x, ball.y, '#00f3ff', 6);
+                window.particleManager.createSparks(ball.x, ball.y, '#ffd166', 6);
                 this.combo = 0; // Reset combo multiplier
             }
 
@@ -492,6 +627,7 @@ class NeonBreakout {
         // Check if all balls lost
         if (this.balls.length === 0) {
             this.lives--;
+            this.triggerShake(6, 12);
             window.soundEngine.playLifeLost();
             this.updateHUD();
 
@@ -547,7 +683,9 @@ class NeonBreakout {
         const cx = centerBrick.x + centerBrick.width / 2;
         const cy = centerBrick.y + centerBrick.height / 2;
 
-        window.particleManager.createExplosion(cx, cy, '#ff007f', 35, 1.8);
+        this.triggerShake(8, 16);
+        window.particleManager.createShockwave(cx, cy, '#ff5c8a', 120);
+        window.particleManager.createExplosion(cx, cy, '#ffd166', 35, 1.8);
 
         for (let b of this.bricks) {
             if (!b.alive) continue;
@@ -561,6 +699,12 @@ class NeonBreakout {
                 window.particleManager.createExplosion(bx, by, b.color, 12);
             }
         }
+
+        if (this.score > this.highScore) {
+            this.highScore = this.score;
+            localStorage.setItem('neon_breakout_highscore', this.highScore);
+        }
+        this.updateHUD();
     }
 
     updateHUD() {
@@ -573,111 +717,211 @@ class NeonBreakout {
     draw() {
         this.ctx.clearRect(0, 0, this.width, this.height);
 
-        // Grid Background Lines
-        this.ctx.strokeStyle = 'rgba(0, 243, 255, 0.04)';
-        this.ctx.lineWidth = 1;
-        for (let x = 0; x < this.width; x += 40) {
-            this.ctx.beginPath();
-            this.ctx.moveTo(x, 0);
-            this.ctx.lineTo(x, this.height);
-            this.ctx.stroke();
-        }
-        for (let y = 0; y < this.height; y += 40) {
-            this.ctx.beginPath();
-            this.ctx.moveTo(0, y);
-            this.ctx.lineTo(this.width, y);
-            this.ctx.stroke();
+        this.ctx.save();
+        if (this.shakeTime > 0) {
+            const ox = (Math.random() - 0.5) * this.shakeIntensity * 2;
+            const oy = (Math.random() - 0.5) * this.shakeIntensity * 2;
+            this.ctx.translate(ox, oy);
         }
 
-        // Draw Bricks
+        // Playful Pastel Polka-Dot Background
+        const bgGrad = this.ctx.createLinearGradient(0, 0, 0, this.height);
+        bgGrad.addColorStop(0, '#fffdf7');
+        bgGrad.addColorStop(1, '#edf7ff');
+        this.ctx.fillStyle = bgGrad;
+        this.ctx.fillRect(-20, -20, this.width + 40, this.height + 40);
+
+        for (let y = 20; y < this.height; y += 36) {
+            for (let x = 20; x < this.width; x += 36) {
+                const offsetX = (Math.floor(y / 36) % 2) * 18;
+                this.ctx.fillStyle = ((x + y) % 72 === 0) ? 'rgba(255, 92, 138, 0.12)' : 'rgba(56, 189, 248, 0.14)';
+                this.ctx.beginPath();
+                this.ctx.arc(x + offsetX, y, 3, 0, Math.PI * 2);
+                this.ctx.fill();
+            }
+        }
+
+        // Draw Bricks (Candy Toy Blocks)
         for (let b of this.bricks) {
             if (!b.alive) continue;
 
             this.ctx.save();
-            this.ctx.shadowColor = b.color;
-            this.ctx.shadowBlur = 10;
-            this.ctx.fillStyle = b.color;
-
             if (b.type === 'hard' && b.hp === 1) {
-                this.ctx.globalAlpha = 0.5; // Damaged state
+                this.ctx.globalAlpha = 0.72;
             }
 
+            // Soft drop shadow under brick
+            this.ctx.fillStyle = 'rgba(43, 45, 66, 0.18)';
             this.ctx.beginPath();
-            this.ctx.roundRect(b.x, b.y, b.width, b.height, 4);
+            this.ctx.roundRect(b.x, b.y + 3, b.width, b.height, 8);
             this.ctx.fill();
 
-            // Inner highlight border
-            this.ctx.strokeStyle = '#ffffff';
-            this.ctx.lineWidth = 1;
-            this.ctx.globalAlpha = 0.4;
+            // Main colorful brick body
+            this.ctx.fillStyle = b.color;
+            this.ctx.beginPath();
+            this.ctx.roundRect(b.x, b.y, b.width, b.height, 8);
+            this.ctx.fill();
+
+            // Glossy top candy highlight
+            this.ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+            this.ctx.beginPath();
+            this.ctx.roundRect(b.x + 4, b.y + 3, b.width - 8, 5, 3);
+            this.ctx.fill();
+
+            // Crisp comic outline
+            this.ctx.strokeStyle = '#2b2d42';
+            this.ctx.lineWidth = 2;
+            this.ctx.beginPath();
+            this.ctx.roundRect(b.x, b.y, b.width, b.height, 8);
             this.ctx.stroke();
+
+            // Crack pattern for damaged hard brick
+            if (b.type === 'hard' && b.hp === 1) {
+                this.ctx.strokeStyle = '#ffffff';
+                this.ctx.lineWidth = 2;
+                this.ctx.beginPath();
+                this.ctx.moveTo(b.x + b.width * 0.35, b.y + 2);
+                this.ctx.lineTo(b.x + b.width * 0.48, b.y + b.height * 0.52);
+                this.ctx.lineTo(b.x + b.width * 0.4, b.y + b.height - 2);
+                this.ctx.stroke();
+            }
 
             // Icons for special bricks
             if (b.type === 'bomb') {
-                this.ctx.fillStyle = '#ffffff';
-                this.ctx.font = '10px sans-serif';
+                this.ctx.fillStyle = '#2b2d42';
+                this.ctx.font = '13px sans-serif';
                 this.ctx.textAlign = 'center';
-                this.ctx.fillText('💣', b.x + b.width / 2, b.y + b.height / 2 + 3);
+                this.ctx.textBaseline = 'middle';
+                this.ctx.fillText('💣', b.x + b.width / 2, b.y + b.height / 2 + 1);
             } else if (b.type === 'powerup') {
-                this.ctx.fillStyle = '#ffffff';
-                this.ctx.font = '10px sans-serif';
+                this.ctx.font = 'bold 13px sans-serif';
                 this.ctx.textAlign = 'center';
-                this.ctx.fillText('★', b.x + b.width / 2, b.y + b.height / 2 + 3);
+                this.ctx.textBaseline = 'middle';
+                this.ctx.strokeStyle = '#2b2d42';
+                this.ctx.lineWidth = 2.5;
+                this.ctx.strokeText('★', b.x + b.width / 2, b.y + b.height / 2 + 1);
+                this.ctx.fillStyle = '#fff9c4';
+                this.ctx.fillText('★', b.x + b.width / 2, b.y + b.height / 2 + 1);
             }
 
             this.ctx.restore();
         }
 
-        // Draw Paddle
+        // Draw Paddle (Playful Toy Pill Paddle)
         this.ctx.save();
-        this.ctx.shadowColor = this.paddle.color;
-        this.ctx.shadowBlur = 15;
+        // Bottom shadow
+        this.ctx.fillStyle = 'rgba(43, 45, 66, 0.22)';
+        this.ctx.beginPath();
+        this.ctx.roundRect(this.paddle.x, this.paddle.y + 4, this.paddle.width, this.paddle.height, 8);
+        this.ctx.fill();
+
+        // Main paddle fill
         this.ctx.fillStyle = this.paddle.color;
         this.ctx.beginPath();
-        this.ctx.roundRect(this.paddle.x, this.paddle.y, this.paddle.width, this.paddle.height, 7);
+        this.ctx.roundRect(this.paddle.x, this.paddle.y, this.paddle.width, this.paddle.height, 8);
         this.ctx.fill();
+
+        // Top gloss
+        this.ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+        this.ctx.beginPath();
+        this.ctx.roundRect(this.paddle.x + 6, this.paddle.y + 3, this.paddle.width - 12, 4, 2);
+        this.ctx.fill();
+
+        // Comic outline
+        this.ctx.strokeStyle = '#2b2d42';
+        this.ctx.lineWidth = 2.5;
+        this.ctx.beginPath();
+        this.ctx.roundRect(this.paddle.x, this.paddle.y, this.paddle.width, this.paddle.height, 8);
+        this.ctx.stroke();
 
         // Laser Guns on paddle
         if (this.paddle.hasLaser) {
-            this.ctx.fillStyle = '#ff007f';
-            this.ctx.fillRect(this.paddle.x + 6, this.paddle.y - 6, 8, 8);
-            this.ctx.fillRect(this.paddle.x + this.paddle.width - 14, this.paddle.y - 6, 8, 8);
+            this.ctx.fillStyle = '#ff5c8a';
+            this.ctx.strokeStyle = '#2b2d42';
+            this.ctx.lineWidth = 2;
+            this.ctx.fillRect(this.paddle.x + 7, this.paddle.y - 7, 9, 9);
+            this.ctx.strokeRect(this.paddle.x + 7, this.paddle.y - 7, 9, 9);
+            this.ctx.fillRect(this.paddle.x + this.paddle.width - 16, this.paddle.y - 7, 9, 9);
+            this.ctx.strokeRect(this.paddle.x + this.paddle.width - 16, this.paddle.y - 7, 9, 9);
         }
         this.ctx.restore();
 
         // Draw Lasers
         this.lasers.forEach(l => {
             this.ctx.save();
-            this.ctx.shadowColor = '#ff007f';
-            this.ctx.shadowBlur = 12;
-            this.ctx.fillStyle = '#ff007f';
-            this.ctx.fillRect(l.x, l.y, l.width, l.height);
+            this.ctx.fillStyle = '#ff5c8a';
+            this.ctx.strokeStyle = '#2b2d42';
+            this.ctx.lineWidth = 1.5;
+            this.ctx.beginPath();
+            this.ctx.roundRect(l.x, l.y, l.width + 1, l.height, 3);
+            this.ctx.fill();
+            this.ctx.stroke();
             this.ctx.restore();
         });
 
-        // Draw Powerup Items
+        // Draw Powerup Items (Pop Candy Capsules)
         this.powerups.forEach(p => {
             this.ctx.save();
-            this.ctx.shadowColor = p.color;
-            this.ctx.shadowBlur = 12;
-            this.ctx.fillStyle = p.color;
+            const left = p.x - p.width / 2;
+            const top = p.y - p.height / 2;
+
+            // Shadow
+            this.ctx.fillStyle = 'rgba(43, 45, 66, 0.2)';
             this.ctx.beginPath();
-            this.ctx.arc(p.x, p.y, p.width / 2, 0, Math.PI * 2);
+            this.ctx.roundRect(left, top + 3, p.width, p.height, p.height / 2);
             this.ctx.fill();
 
-            this.ctx.fillStyle = '#000000';
-            this.ctx.font = 'bold 9px Orbitron, sans-serif';
+            // White pill body + colorful border
+            this.ctx.fillStyle = '#ffffff';
+            this.ctx.strokeStyle = p.color;
+            this.ctx.lineWidth = 3;
+            this.ctx.beginPath();
+            this.ctx.roundRect(left, top, p.width, p.height, p.height / 2);
+            this.ctx.fill();
+            this.ctx.stroke();
+
+            this.ctx.fillStyle = p.color;
+            this.ctx.font = '700 10.5px Fredoka, M PLUS Rounded 1c, sans-serif';
             this.ctx.textAlign = 'center';
-            this.ctx.fillText(p.type[0], p.x, p.y + 3);
+            this.ctx.textBaseline = 'middle';
+            this.ctx.fillText(p.label, p.x, p.y + 0.5);
             this.ctx.restore();
         });
+
+        // Draw Launch Aim Guide & Prompt when waiting for serve
+        if (this.state === 'PLAYING' && this.hasWaitingBalls()) {
+            const waitingBall = this.balls.find(b => b.waitingForLaunch);
+            if (waitingBall) {
+                this.ctx.save();
+                this.ctx.strokeStyle = 'rgba(255, 77, 109, 0.55)';
+                this.ctx.lineWidth = 2;
+                this.ctx.setLineDash([6, 5]);
+                this.ctx.beginPath();
+                this.ctx.moveTo(waitingBall.x, waitingBall.y - waitingBall.radius);
+                this.ctx.lineTo(waitingBall.x, waitingBall.y - 70);
+                this.ctx.stroke();
+
+                const pulseAlpha = 0.65 + 0.35 * Math.sin(Date.now() * 0.006);
+                this.ctx.setLineDash([]);
+                this.ctx.globalAlpha = pulseAlpha;
+                this.ctx.font = '700 13px Fredoka, M PLUS Rounded 1c, sans-serif';
+                this.ctx.textAlign = 'center';
+                this.ctx.lineJoin = 'round';
+                this.ctx.strokeStyle = '#ffffff';
+                this.ctx.lineWidth = 4;
+                this.ctx.strokeText('SPACE / CLICK TO LAUNCH!', this.width / 2, this.paddle.y - 46);
+                this.ctx.fillStyle = '#2b2d42';
+                this.ctx.fillText('SPACE / CLICK TO LAUNCH!', this.width / 2, this.paddle.y - 46);
+                this.ctx.restore();
+            }
+        }
 
         // Draw Balls & Trails
         this.balls.forEach(ball => {
             // Ball Trails
             ball.trail.forEach((t, idx) => {
                 this.ctx.save();
-                this.ctx.globalAlpha = (idx / ball.trail.length) * 0.4;
+                this.ctx.globalAlpha = (idx / ball.trail.length) * 0.35;
                 this.ctx.fillStyle = ball.color;
                 this.ctx.beginPath();
                 this.ctx.arc(t.x, t.y, ball.radius * (idx / ball.trail.length), 0, Math.PI * 2);
@@ -687,17 +931,26 @@ class NeonBreakout {
 
             // Main Ball
             this.ctx.save();
-            this.ctx.shadowColor = ball.color;
-            this.ctx.shadowBlur = 18;
             this.ctx.fillStyle = ball.color;
+            this.ctx.strokeStyle = '#2b2d42';
+            this.ctx.lineWidth = 2;
             this.ctx.beginPath();
             this.ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            this.ctx.fill();
+            this.ctx.stroke();
+
+            // Specular highlight dot
+            this.ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+            this.ctx.beginPath();
+            this.ctx.arc(ball.x - ball.radius * 0.32, ball.y - ball.radius * 0.32, ball.radius * 0.28, 0, Math.PI * 2);
             this.ctx.fill();
             this.ctx.restore();
         });
 
         // Particles
         window.particleManager.draw(this.ctx);
+
+        this.ctx.restore();
     }
 
     gameLoop() {
